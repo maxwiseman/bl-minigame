@@ -17,7 +17,7 @@
     "@ai-sdk/harness": "1.0.189",
     "@ai-sdk/harness-fx": "1.0.105",
     "@upstash/agentkit-eve": "^0.19.0",
-    "@upstash/redis": "^1.40.0",
+    "@upstash/redis": "^1.41.1",
     "@vercel/analytics": "^2.0.1",
     "@vercel/connect": "2.9.5",
     "@vercel/oidc": "^4.0.8",
