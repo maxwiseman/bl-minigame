@@ -1,0 +1,6 @@
+services:
+  discord-gateway:
+    build: ./daemon
+    init: true
+    restart: unless-stopped
+    env_file: ${DISCORD_RELAY_ENV_FILE:-/etc/bl-discord-relay/relay.env}

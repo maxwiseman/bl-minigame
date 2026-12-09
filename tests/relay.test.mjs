@@ -31,6 +31,18 @@ test("mention-only relays do not retry a disallowed intent failure", async () =>
     assert.equal(attempts, 1);
 });
 
+test("external relay sends Basic auth only over HTTPS", async () => {
+    const env = { DISCORD_RELAY_SECRET: "example-secret", EVE_URL: "https://agent.invalid" };
+    await startRelay(async options => {
+        const request = await options.auth();
+        assert.equal(request.headers.authorization, `Basic ${Buffer.from("discord-relay:example-secret").toString("base64")}`);
+    }, env);
+    await assert.rejects(startRelay(async () => assert.fail("Relay should not start"), {
+        ...env,
+        EVE_URL: "http://agent.invalid",
+    }), /HTTPS EVE_URL/);
+});
+
 test("relay authenticates with the current rotating token, not a stale environment token", async () => {
     const directory = await mkdtemp(join(tmpdir(), "bl-relay-oidc-"));
     const tokenFile = join(directory, "token");

@@ -26,7 +26,7 @@ Open [http://localhost:3000](http://localhost:3000). Without credentials the gam
 | `src/app/api/leaderboard/` | Leaderboard API (GET top 10, POST a score) |
 | `src/leaderboard-db.ts` | Upstash client and leaderboard queries |
 | `agent/` | Eve agent: instructions, channels, leaderboard tool, Upstash memory, and Discord helpers |
-| `daemon/` | Discord Gateway relay and container image for Vercel Daemons |
+| `daemon/` | Discord Gateway relay and its container image |
 | `src/agent.ts` | Sends score events to Eve's authenticated announcement endpoint |
 | `public/sw.js` | Offline service worker |
 | `scripts/register-discord-commands.mjs` | Registers `/ask` and `/approve-user` with Discord |
@@ -41,6 +41,7 @@ Open [http://localhost:3000](http://localhost:3000). Without credentials the gam
 | `DISCORD_GUILD_ID`, `DISCORD_CHANNEL_ID` | Server for `/ask` and channel for announcements |
 | `AI_GATEWAY_API_KEY` | Local only; on Vercel, AI Gateway uses OIDC |
 | `EVE_URL` | Optional agent origin override; normally omitted on Vercel |
+| `DISCORD_RELAY_SECRET` | Shared secret for forwarding messages from ServerOS to Eve on Vercel |
 | `DISCORD_AMBIENT_CHANNEL_IDS` | Comma-separated channel IDs for ambient listening; empty disables it |
 | `FX_MODEL` | Optional coding model for the fx harness; independent of the main conversation model |
 | `CLICKUP_API_TOKEN` | Optional shared ClickUp personal API token; kept server-side and used only for fixed read endpoints |
@@ -80,7 +81,11 @@ Mentions work without the privileged Message Content intent. For thread follow-u
 
 The relay is always on; model calls run for messages, score announcements, and the nightly memory review below. Vercel Daemons and Eve's Gateway support are currently beta/experimental. Messages during a relay restart can be lost; Discord doesn't replay them. Run only one relay per bot to avoid duplicate replies.
 
-The daemon uses `@vercel/oidc` 4.x directly for outbound authentication, reading Vercel's rotating `VERCEL_OIDC_TOKEN_FILE` on every dispatch. Eve rc.10's bundled OIDC helper predates token-file support; using it leaves the bot online but causes forwarded messages to fail with 401. Never copy the rotating token into a cached value or long-lived environment variable.
+### Relay on ServerOS
+
+The game and Eve deploy on Vercel. Deploy the GitHub repository's `main` branch in ServerOS using `compose.yaml`, with deploy on push enabled. The Gateway relay needs no domain or published port. Configure `/etc/bl-discord-relay/relay.env` on the VM with `DISCORD_BOT_TOKEN`, `DISCORD_RELAY_SECRET`, and `EVE_URL=https://blgame.maxw.app`. Set the same `DISCORD_RELAY_SECRET` in Vercel Production. Set `DISCORD_MESSAGE_CONTENT` or `DISCORD_AMBIENT_CHANNEL_IDS` on the VM if the relay should request Message Content Intent.
+
+When moving an existing deployment, first deploy Eve with the shared secret, then stop the Vercel Gateway daemon before starting the ServerOS relay. The Vercel daemon uses the rotating `VERCEL_OIDC_TOKEN_FILE` on every dispatch and can be restarted for rollback after stopping the ServerOS relay.
 
 ### Ambient listening
 

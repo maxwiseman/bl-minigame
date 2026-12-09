@@ -1,5 +1,6 @@
 import { defaultDiscordAuth, defaultDiscordMessageAuth, discordChannel, type DiscordContext, type DiscordGatewayMessage, type DiscordMessageResult, type DiscordUser } from "eve/channels/discord";
 import { defineChannel } from "eve/channels";
+import { httpBasic, localDev, vercelOidc } from "eve/channels/auth";
 import { recentChannelContext, skipAmbientMessage } from "../lib/ambient/filter";
 import { ambientChannelIds, AMBIENT_CONTEXT } from "../lib/ambient/goals";
 import { handleAccessInteraction } from "../lib/discord-approval-command";
@@ -37,6 +38,9 @@ function directContext(speaker: { guildId?: string; direct: boolean }) {
     return [speaker.guildId ? DIRECT_MESSAGE_CONTEXT : "The requester is an approved tester outside the configured Discord server. This conversation has personal memory only."];
 }
 
+const relaySecret = process.env.DISCORD_RELAY_SECRET;
+const verifyVercelRelay = vercelOidc();
+
 // Keep replies in the channel, as /ask and announcements have always been.
 const discord = discordChannel({
     turnPolicy: "steer",
@@ -60,6 +64,15 @@ const discord = discordChannel({
         return speaker ? { auth: speakerAuth(defaultDiscordAuth(interaction), speaker) } : null;
     },
     gateway: {
+        ...(relaySecret ? { auth: [
+            localDev(),
+            // Keep the Vercel relay usable during the migration and rollback.
+            async (request: Request) => {
+                const identity = await verifyVercelRelay(request);
+                return identity?.principalType === "runtime" ? identity : null;
+            },
+            httpBasic({ username: "discord-relay", password: relaySecret }),
+        ] } : {}),
         startThread: false,
         onMessage: onDiscordMessage,
     },
