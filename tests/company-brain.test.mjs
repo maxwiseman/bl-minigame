@@ -246,6 +246,37 @@ test("uploads cancel oversized streams and reject paths outside the workspace", 
     assert.throws(() => workspaceFile("/workspace-other/file", "/workspace"), /workspace/);
 });
 
+test("Discord attachment uses the authenticated destination when channel metadata is absent", async (t) => {
+    const { default: tool } = await import("../agent/tools/post_discord_file.ts");
+    const { default: discord } = await import("../agent/channels/discord.ts");
+    // The Eve compiler normally assigns the instrumentation kind.
+    const kind = Symbol.for("eve.channel.instrumentationKind");
+    Object.defineProperty(discord, kind, { configurable: true, value: "channel:discord" });
+    t.after(() => { delete discord[kind]; });
+    const bytes = Uint8Array.from([137, 80, 78, 71]);
+    const ctx = {
+        channel: { kind: "channel:discord", metadata: {} },
+        session: session(),
+        abortSignal: signal,
+        callId: "screenshot",
+        getSandbox: async () => ({
+            resolvePath: () => "/workspace",
+            run: async () => ({ exitCode: 0, stdout: "/workspace/preview.png\n" }),
+            readFile: async () => new Blob([bytes]).stream(),
+        }),
+    };
+    const input = { path: "preview.png" };
+    const result = await tool.execute(input, ctx);
+    assert.equal(result.channelId, "100");
+    assert.deepEqual([...new Uint8Array(await requests.at(-1).body.get("files[0]").arrayBuffer())], [...bytes]);
+
+    await assert.rejects(tool.execute(input, { ...ctx, channel: { ...ctx.channel, metadata: { channelId: "102" } } }),
+        /no matching Discord destination/);
+    await assert.rejects(tool.execute(input, { ...ctx, session: session({ ...auth, attributes: { guild_id: "200", user_id: "400" } }) }),
+        /no matching Discord destination/);
+    assert.equal(requests.filter(request => request.method === "POST").length, 1);
+});
+
 test("native skill repository persists versions through Redis documents and rejects stale writes", async () => {
     const { redisDocuments } = await import("@upstash/agentkit-eve/memory");
     const { documentRepository } = await import("eve/experimental/extensions/custom-skills/repository");

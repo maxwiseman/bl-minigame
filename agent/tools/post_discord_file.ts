@@ -3,7 +3,7 @@ import { isChannel } from "eve/channels";
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 import discord from "../channels/discord";
-import { authorizedDestination, requireDiscordMember } from "../lib/discord-access";
+import { authorizedDestination, discordId, requireDiscordMember } from "../lib/discord-access";
 import { postDiscordFile, readAtMost, workspaceFile } from "../lib/discord-files";
 
 export default defineTool({
@@ -11,9 +11,15 @@ export default defineTool({
     inputSchema: z.object({ path: z.string().min(1), description: z.string().max(1000).optional() }).strict(),
     async execute({ path, description }, ctx) {
         if (!isChannel(ctx.channel, discord)) throw new Error("Files can only be posted in Discord conversations.");
-        const channelId = ctx.channel.metadata.channelId;
-        if (!channelId || ctx.session.auth.current?.attributes.channel_id !== channelId) throw new Error("This session has no matching Discord destination.");
-        const member = await requireDiscordMember(ctx.session.auth.current);
+        const caller = ctx.session.auth.current;
+        const member = await requireDiscordMember(caller);
+        // The authenticated inbound message carries the destination even when Eve omits its metadata projection.
+        const destination = discordId.safeParse(caller?.attributes.channel_id);
+        const projectedChannelId = ctx.channel.metadata.channelId;
+        if (!destination.success || (projectedChannelId != null && projectedChannelId !== destination.data)) {
+            throw new Error("This session has no matching Discord destination.");
+        }
+        const channelId = destination.data;
         await authorizedDestination(channelId, member, ctx.abortSignal);
         const sandbox = await ctx.getSandbox();
         let file = workspaceFile(path, sandbox.resolvePath(""));
