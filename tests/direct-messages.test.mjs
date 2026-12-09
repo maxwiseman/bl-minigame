@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { registerHooks } from "node:module";
 import { after, beforeEach, test } from "node:test";
 
@@ -14,31 +15,43 @@ const originalEnv = { ...process.env };
 process.env.UPSTASH_REDIS_REST_URL = "https://redis.invalid";
 process.env.UPSTASH_REDIS_REST_TOKEN = "test-only";
 const { onDiscordMessage } = await import("../agent/channels/discord.ts");
+const { handleAccessInteraction } = await import("../agent/lib/discord-approval-command.ts");
 const { default: team } = await import("../agent/memory/team.ts");
 const { default: project } = await import("../agent/memory/project.ts");
 const { default: nicknameTool } = await import("../agent/tools/change_nickname.ts");
 
 const message = {
     id: "300", channelId: "100", content: "What do you remember about our cameras?",
-    author: { id: "400", username: "account-name", globalName: "Global Name", isBot: false },
+    author: { id: "400", username: "account.name", globalName: "Global Name", isBot: false },
     attachments: [], addressed: true, raw: {},
 };
-let requests, posts, status, member;
+let requests, posts, status, member, hasApproval, actorRole;
 const ctx = { discord: { applicationId: "500", post: async text => posts.push(text) } };
 const scope = (memory, auth) => memory.scope({ session: { auth: { current: auth } } });
 
 beforeEach(() => {
-    requests = []; posts = []; status = 200;
+    requests = []; posts = []; status = 200; hasApproval = false; actorRole = null;
     member = { user: { id: "400" }, nick: "Max", roles: ["600"] };
     process.env.DISCORD_API_URL = "https://discord.invalid";
     process.env.DISCORD_BOT_TOKEN = "test-only";
     process.env.DISCORD_GUILD_ID = "200";
     globalThis.fetch = async (url, options) => {
         requests.push({ url: String(url), options });
+        if (String(url).includes("/members/search?")) return Response.json([]);
+        if (String(url).endsWith("/users/123456789012345678")) return Response.json({ id: "123456789012345678", username: "tester" });
         if (String(url).includes("/members/")) return Response.json(member, { status });
         if (String(url).endsWith("/roles")) return Response.json([{ id: "600", name: "Software", position: 1 }]);
         if (String(url).includes("/messages?")) return Response.json([]);
-        if (String(url).startsWith("https://redis.invalid")) return Response.json(String(url).endsWith("/pipeline") ? [{ result: "OK" }] : { result: "OK" });
+        if (String(url).startsWith("https://redis.invalid")) {
+            const commands = JSON.parse(options.body);
+            const result = ([command, ...args]) => {
+                if (command === "hget") return { result: actorRole };
+                if (command === "eval" && args.length === 7) return { result: args[5] ? args[6] : "pending" };
+                return { result: command === "eval" ? Number(hasApproval) : "OK" };
+            };
+            return Response.json(String(url).endsWith("/pipeline") ? commands.map(result) : result(commands));
+        }
+        if (String(url).endsWith("/messages/@original")) return Response.json({});
         throw new Error(`Unexpected request: ${url}`);
     };
 });
@@ -67,8 +80,63 @@ test("verified DMs use server nickname, roles and exactly the server's two memor
 test("nonmembers are rejected before any agent history, cooldown or memory access", async () => {
     status = 404;
     assert.equal(await onDiscordMessage(ctx, message), null);
-    assert.equal(requests.length, 1);
-    assert.match(posts[0], /only chat in DMs with members/);
+    assert.equal(requests.length, 2);
+    assert.match(requests[1].options.body, /eval/i);
+    assert.match(posts[0], /approve your Discord username/);
+});
+
+test("approved outside testers can chat with personal memory", async () => {
+    status = 404;
+    hasApproval = true;
+    const dm = await onDiscordMessage(ctx, message);
+    assert(dm);
+    assert.equal(dm.auth.attributes.guild_id, undefined);
+    assert.equal(dm.auth.attributes.memory_guild_id, undefined);
+    assert.deepEqual(scope(team, dm.auth), ["user", dm.auth.principalId]);
+    assert.equal(scope(project, dm.auth), null);
+    assert(!requests.some(request => request.url.endsWith("/roles")));
+});
+
+async function approvalCommand(options, signed = true) {
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    process.env.DISCORD_PUBLIC_KEY = publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("hex");
+    const body = JSON.stringify({
+        type: 2, data: { name: "approve-user", options },
+        application_id: "500", token: "test-interaction", user: { id: "400" },
+    });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = signed ? sign(null, Buffer.from(timestamp + body), privateKey).toString("hex") : "0".repeat(128);
+    const request = new Request("https://agent.invalid/eve/v1/discord", {
+        method: "POST", body, headers: { "x-signature-ed25519": signature, "x-signature-timestamp": timestamp },
+    });
+    const work = [];
+    const response = await handleAccessInteraction(request, task => work.push(task), () => assert.fail("Unexpected delegation to Eve"));
+    await Promise.all(work);
+    return response;
+}
+
+test("forged approval interactions never touch Redis", async () => {
+    const response = await approvalCommand([{ name: "username", value: "tester" }], false);
+    assert.equal(response.status, 401);
+    assert.deepEqual(requests, []);
+});
+
+test("members cannot approve other users", async () => {
+    actorRole = "member";
+    const response = await approvalCommand([{ name: "username", value: "tester" }]);
+    assert.deepEqual(await response.json(), { type: 5, data: { flags: 64 } });
+    assert.doesNotMatch(requests[0].options.body, /eval/i);
+    assert.match(JSON.parse(requests.at(-1).options.body).content, /Only bot admins/);
+});
+
+test("admins can preapprove a tester by username and grant Admin by verified ID", async () => {
+    actorRole = "admin";
+    await approvalCommand([{ name: "username", value: "@tester" }]);
+    assert.match(JSON.parse(requests.at(-1).options.body).content, /Approved @tester as Member.*24 hours/);
+    await approvalCommand([{ name: "username", value: "tester" }, { name: "role", value: "admin" }]);
+    assert.match(JSON.parse(requests.at(-1).options.body).content, /enter the discord user id/i);
+    await approvalCommand([{ name: "username", value: "123456789012345678" }, { name: "role", value: "admin" }]);
+    assert.match(JSON.parse(requests.at(-1).options.body).content, /Approved @tester as admin/);
 });
 
 test("membership is checked again on every DM, including after a member leaves", async () => {

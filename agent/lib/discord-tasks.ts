@@ -33,6 +33,7 @@ export async function taskAuth(principal: SchedulePrincipalReference, raw: Disco
         ...(principal.subject ? { subject: principal.subject } : {}),
         attributes: { user_id: payload.userId, channel_id: payload.channelId,
             ...(payload.dm ? { memory_guild_id: payload.guildId } : { guild_id: payload.guildId }),
+            discord_role_ids: member.member.roles.join(","),
             // Scheduled work may read facts and post its result, but cannot make code changes
             // or mutate skills with the creator's interactive privileges.
             ambient: "true", scheduled_task: "true" } };

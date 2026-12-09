@@ -1,11 +1,8 @@
 import customSkills from "eve/experimental/extensions/custom-skills";
-import { redisDocuments } from "@upstash/agentkit-eve/memory";
-import { defaultNamespace } from "eve/memory";
-import { discordSkillScopes } from "../lib/discord-skills";
-import { getRedis } from "../lib/redis";
+import { discordSkillScopes, standingSkillScopes } from "../lib/discord-skills";
+import { skillRepository } from "../lib/skill-repository";
 
 export default customSkills({
-    storage: redisDocuments({ redis: getRedis() }),
-    namespace: `${defaultNamespace({ appRoot: process.cwd(), node: "root", slot: "custom-skills" })}:${process.env.DISCORD_GUILD_ID}`,
-    scopes: discordSkillScopes,
+    repository: skillRepository,
+    scopes: async ctx => [...await discordSkillScopes(ctx), ...await standingSkillScopes(ctx)],
 });

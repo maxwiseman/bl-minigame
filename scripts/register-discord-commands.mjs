@@ -1,5 +1,5 @@
 /**
- * Registers the bot's slash commands with Discord, as server commands so they show up instantly.
+ * Registers the bot's slash commands in the configured server and in private conversations.
  * Run once, and again after changing a command:
  *   npm run discord:commands
  * Needs DISCORD_BOT_TOKEN, DISCORD_APPLICATION_ID and DISCORD_GUILD_ID in .env.local (`vercel env pull` fetches them).
@@ -20,19 +20,33 @@ const commands = [
             { type: 3, name: "question", description: "What do you want to ask?", required: true, max_length: 500 },
         ],
     },
+    {
+        name: "approve-user",
+        description: "Grant a Discord account access to the Big Liquid bot",
+        options: [
+            { type: 3, name: "username", description: "Exact Discord username or user ID", required: true, max_length: 32 },
+            {
+                type: 3, name: "role", description: "Bot role (defaults to Member)",
+                choices: [{ name: "Member", value: "member" }, { name: "Admin", value: "admin" }],
+            },
+        ],
+    },
 ];
 
-// PUT replaces the server's whole command list with this one
-const response = await fetch(
-    `https://discord.com/api/v10/applications/${DISCORD_APPLICATION_ID}/guilds/${DISCORD_GUILD_ID}/commands`,
-    {
-        method: "PUT",
+const applicationUrl = `https://discord.com/api/v10/applications/${DISCORD_APPLICATION_ID}`;
+async function register(path, command) {
+    // Discord upserts by name within the selected scope.
+    const response = await fetch(`${applicationUrl}${path}`, {
+        method: "POST",
         headers: { Authorization: `Bot ${DISCORD_BOT_TOKEN}`, "Content-Type": "application/json" },
-        body: JSON.stringify(commands),
-    },
-);
-if (!response.ok) {
-    console.error(`Discord said ${response.status}:`, await response.text());
-    process.exit(1);
+        body: JSON.stringify(command),
+    });
+    if (!response.ok) throw new Error(`Couldn't register /${command.name} at ${path} (${response.status}): ${await response.text()}`);
+}
+
+for (const command of commands) {
+    await register(`/guilds/${DISCORD_GUILD_ID}/commands`, command);
+    // Guild and user installs can use the bot DM. User installs can also use other private channels.
+    await register("/commands", { ...command, integration_types: [0, 1], contexts: [1, 2] });
 }
 console.log(`Registered ${commands.map((c) => `/${c.name}`).join(", ")}`);

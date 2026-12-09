@@ -8,7 +8,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 const { canReadChannel, channelSchema } = await import("../agent/lib/discord-access.ts");
 const { searchDiscord, searchInput, readDiscord, readInput } = await import("../agent/lib/discord-history.ts");
 const { prepareTask, taskAuth, canManageTasks, taskInput } = await import("../agent/lib/discord-tasks.ts");
-const { discordSkillScopes } = await import("../agent/lib/discord-skills.ts");
+const { discordSkillScopes, standingSkillScope, standingSkillScopes } = await import("../agent/lib/discord-skills.ts");
 const { readAtMost, workspaceFile, postDiscordFile } = await import("../agent/lib/discord-files.ts");
 const originalFetch = globalThis.fetch, originalEnv = { ...process.env };
 const auth = { authenticator: "discord-interaction", principalType: "user", principalId: "discord:200:400", issuer: "discord:200", attributes: { guild_id: "200", user_id: "400", channel_id: "100", ambient: "false" } };
@@ -16,17 +16,27 @@ const dmAuth = { ...auth, principalId: "discord:400", issuer: "discord", attribu
 const signal = new AbortController().signal;
 const publicChannel = (id = "100") => ({ id, guild_id: "200", type: 0, name: "rocket", permission_overwrites: [] });
 const message = (id = "9007199254740993001", channel = "100") => ({ id, channel_id: channel, content: "radio test passed", timestamp: "2026-11-20T01:00:00Z", author: { id: "400", username: "max" }, attachments: [] });
-let requests, channels, roles, memberStatus, searchStatus, channelStatus, searchMessages, searchTotal, page, searchThreads;
+let requests, channels, roles, memberStatus, searchStatus, channelStatus, searchMessages, searchTotal, page, searchThreads, botRole;
 beforeEach(() => {
     process.env.DISCORD_GUILD_ID = "200";
     process.env.DISCORD_BOT_TOKEN = "test-only";
     process.env.DISCORD_API_URL = "https://discord.invalid";
     requests = []; channels = [publicChannel(), { ...publicChannel("102"), permission_overwrites: [{ id: "200", type: 0, deny: "1024", allow: "0" }] }];
-    roles = [{ id: "200", permissions: "66560" }]; memberStatus = 200; searchStatus = 200; channelStatus = 200;
+    roles = [{ id: "200", name: "@everyone", permissions: "66560" }]; memberStatus = 200; searchStatus = 200; channelStatus = 200;
     searchMessages = [[message()]]; searchThreads = []; searchTotal = 1; page = [message()];
+    botRole = "member";
     globalThis.fetch = async (url, options = {}) => {
         const u = new URL(url); requests.push({ url: u, ...options });
-        if (/\/guilds\/200\/members\//.test(u.pathname)) return Response.json({ user: { id: u.pathname.split("/").at(-1) }, roles: ["600"] }, { status: memberStatus });
+        if (u.hostname === "redis.invalid" && u.pathname === "/pipeline") {
+            return Response.json(JSON.parse(options.body).map(([command]) => {
+                assert.equal(command.toLowerCase(), "hget");
+                return { result: botRole };
+            }));
+        }
+        if (/\/guilds\/200\/members\//.test(u.pathname)) {
+            const id = u.pathname.split("/").at(-1);
+            return Response.json({ user: { id, username: id === "401" ? "sophie" : "max" }, roles: ["600"] }, { status: memberStatus });
+        }
         if (u.pathname === "/guilds/200/channels") return Response.json(channels);
         if (u.pathname === "/guilds/200/roles") return Response.json(roles);
         if (u.pathname.endsWith("/messages/search")) return Response.json(searchStatus === 200 ? { total_results: searchTotal, messages: searchMessages, threads: searchThreads } : { retry_after: 2 }, { status: searchStatus });
@@ -143,6 +153,75 @@ test("personal skills follow stable IDs across DMs while shared skills remain co
     assert.notEqual(other[0].key, server[0].key);
     assert.deepEqual(discordSkillScopes({ session: session({ ...auth, principalType: "service" }) }), []);
     assert(discordSkillScopes({ session: session({ ...auth, attributes: { ...auth.attributes, ambient: "true" } }) }).every(scope => scope.readOnly));
+});
+
+test("standing skills use the current speaker and their Discord roles independently of message text", () => {
+    const withRoles = (caller, ids) => ({ ...caller, attributes: { ...caller.attributes, discord_role_ids: ids } });
+    const scopes = caller => standingSkillScopes({ session: session(caller) });
+    const server = scopes(withRoles(auth, "600,601,600,200,invalid"));
+    const dm = scopes(withRoles(dmAuth, "600,601"));
+    assert.deepEqual(server, dm);
+    assert.deepEqual(server.map(scope => scope.name), ["person", "subteam-600", "subteam-601", "general"]);
+    assert(server.every(scope => scope.readOnly));
+    assert.equal(new Set(server.map(scope => scope.loadPrefix)).size, server.length);
+    const other = { ...auth, attributes: { guild_id: "200", user_id: "401", discord_role_ids: "601" } };
+    assert.deepEqual(scopes(other).map(scope => scope.key), [
+        standingSkillScope("200", "person", "401").key,
+        standingSkillScope("200", "subteam", "601").key,
+        standingSkillScope("200", "general").key,
+    ]);
+    const tester = { ...dmAuth, attributes: { user_id: "402", bot_access_guild_id: "200", discord_role_ids: "600" } };
+    assert.deepEqual(scopes(tester).map(scope => scope.key), [standingSkillScope("200", "person", "402").key]);
+    assert.deepEqual(scopes({ ...tester, attributes: { user_id: "402" } }), []);
+});
+
+test("standing instruction edits create always-on versions and reject stale or unauthorized saves", async (t) => {
+    process.env.UPSTASH_REDIS_REST_URL = "https://redis.invalid";
+    process.env.UPSTASH_REDIS_REST_TOKEN = "test-only";
+    const { default: tool } = await import("../agent/tools/standing_instructions.ts");
+    const { skillRepository } = await import("../agent/lib/skill-repository.ts");
+    const { documentRepository } = await import("eve/experimental/extensions/custom-skills/repository");
+    const { inMemory } = await import("eve/memory/file");
+    const repo = documentRepository({ backend: inMemory(), namespace: "test-standing" });
+    for (const method of ["getHead", "getVersions", "appendVersion"]) t.mock.method(skillRepository, method, repo[method].bind(repo));
+
+    const ctx = { session: session(), abortSignal: signal, callId: "initial" };
+    const read = { action: "read", kind: "me" };
+    const { target, version } = await tool.execute(read, ctx);
+    assert.equal(version, null);
+    const save = { action: "save", target, expectedVersion: version, instructions: "Start with a short summary." };
+    assert.equal(await tool.approval.request({ session: ctx.session, toolInput: save }), "user-approval");
+    assert.equal((await tool.execute(save, ctx)).version, 1);
+    assert.equal((await tool.execute(save, ctx)).version, 1);
+    await assert.rejects(tool.execute(save, { ...ctx, callId: "stale" }), /changed|conflict|stale/i);
+    assert.deepEqual(await tool.execute(read, ctx), { target, version: 1, instructions: save.instructions });
+    const [scope] = standingSkillScopes(ctx);
+    const head = await repo.getHead(scope, "standing-instructions");
+    assert.equal(head.applicationMode, "always");
+    assert.equal(head.liveVersion, 1);
+
+    assert.equal((await tool.execute(read, { ...ctx, session: session({ ...auth, attributes: { guild_id: "200", user_id: "401" } }) })).version, null);
+    await assert.rejects(tool.execute(save, { ...ctx, session: session({ ...auth, attributes: { ...auth.attributes, ambient: "true" } }) }), /direct request/);
+    await assert.rejects(tool.execute({ ...save, target: { kind: "general" } }, { ...ctx, session: session({ ...dmAuth, attributes: { user_id: "402", bot_access_guild_id: "200" } }) }), /verified member/);
+
+    const teamRead = { action: "read", kind: "subteam", query: "Media" };
+    await assert.rejects(tool.execute(teamRead, ctx), /Only bot admins/);
+    botRole = "admin";
+    roles.push({ id: "600", name: "Media", permissions: "0" });
+    const team = await tool.execute(teamRead, ctx);
+    const teamSave = { ...save, target: team.target, expectedVersion: team.version, instructions: "Start video requests with a shot list." };
+    assert.deepEqual(teamSave.target, { kind: "subteam", id: "600" });
+    assert.equal(await tool.approval.request({ session: ctx.session, toolInput: teamSave }), "user-approval");
+    assert.equal((await tool.execute(teamSave, { ...ctx, callId: "media" })).version, 1);
+    assert.equal((await repo.getHead(standingSkillScope("200", "subteam", "600"), "standing-instructions")).liveVersion, 1);
+
+    const person = await tool.execute({ action: "read", kind: "person", query: "<@401>" }, ctx);
+    const personSave = { ...save, target: person.target, expectedVersion: person.version, instructions: "Default to the website when Sophie asks for an unspecified build." };
+    assert.deepEqual(personSave.target, { kind: "person", id: "401" });
+    assert.equal((await tool.execute(personSave, { ...ctx, callId: "sophie" })).version, 1);
+    const sophie = session({ ...auth, attributes: { guild_id: "200", user_id: "401" } });
+    assert.equal((await tool.execute(read, { ...ctx, session: sophie })).instructions, personSave.instructions);
+    assert.equal((await tool.execute(read, ctx)).instructions, save.instructions);
 });
 
 test("bounded uploads preserve binary bytes, omit pings and use a retry nonce", async () => {

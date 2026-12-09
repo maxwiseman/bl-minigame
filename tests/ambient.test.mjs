@@ -48,6 +48,7 @@ beforeEach(() => {
     requests = []; posts = []; probability = 0.9; failDecision = false; allowCooldown = true; history = [];
     process.env.DISCORD_AMBIENT_CHANNEL_IDS = "100";
     process.env.DISCORD_APPLICATION_ID = "500";
+    process.env.DISCORD_GUILD_ID = "200";
     invalidateBotIdentity("200");
     botMember = { nick: "Liquid Larry", user: { id: "500", username: "Big Liquid Bot", global_name: "Big Liquid" } };
     failMember = false;

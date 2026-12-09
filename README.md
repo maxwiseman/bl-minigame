@@ -29,14 +29,14 @@ Open [http://localhost:3000](http://localhost:3000). Without credentials the gam
 | `daemon/` | Discord Gateway relay and container image for Vercel Daemons |
 | `src/agent.ts` | Sends score events to Eve's authenticated announcement endpoint |
 | `public/sw.js` | Offline service worker |
-| `scripts/register-discord-commands.mjs` | Registers `/ask` with Discord |
+| `scripts/register-discord-commands.mjs` | Registers `/ask` and `/approve-user` with Discord |
 
 ## Environment variables
 
 | Variable | Used for |
 | --- | --- |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Leaderboard (Upstash REST) |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Eve memory and cooldowns; falls back to the leaderboard's `KV_REST_API_*` credentials |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Eve memory, cooldowns, and bot access; falls back to the leaderboard's `KV_REST_API_*` credentials |
 | `DISCORD_BOT_TOKEN`, `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY` | Discord app credentials |
 | `DISCORD_GUILD_ID`, `DISCORD_CHANNEL_ID` | Server for `/ask` and channel for announcements |
 | `AI_GATEWAY_API_KEY` | Local only; on Vercel, AI Gateway uses OIDC |
@@ -53,11 +53,19 @@ Built with [Eve](https://eve.dev/docs/guides/frontend/nextjs), using the Next.js
 
 - **Announcements:** the leaderboard API sends a score event to `POST /eve/v1/leaderboard`. The authenticated Eve channel hands it to the Discord channel with `ctx.to(discord, target).send(...)`; Eve generates and delivers the message in a durable Discord session. The score ID deduplicates repeated events in that session.
 - **Conversations:** `/ask`, bot-user @mentions, and replies to the bot. Replies stay in the channel. Eve manages durable sessions and long-term memory.
-- **Memory:** `agent/memory/team.ts` uses Upstash AgentKit `redisMemory`. Server conversations, announcements, and verified member DMs share the server's memory. Both incoming messages and replies are captured, with ranked fact recall and tools to search earlier sessions. This includes accepted DMs: they contribute to the shared team memory rather than a separate private store. This mode does not expose AgentKit's forget tool. Use an Upstash Redis database with Redis Search support; no old history is imported.
+- **Memory:** `agent/memory/team.ts` uses Upstash AgentKit `redisMemory`. Server conversations, announcements, and verified member DMs share the server's memory. Approved outside testers use personal memory. Both incoming messages and replies are captured, with ranked fact recall and tools to search earlier sessions. This mode does not expose AgentKit's forget tool. Use an Upstash Redis database with Redis Search support; no old history is imported.
 - **Leaderboard:** the agent has one read-only tool for current rankings. General shell, file, and coding tools are disabled.
 - **Nickname:** the `change_nickname` tool can change or clear only the bot's own nickname in the current server, using Discord's `/members/@me` endpoint. Grant **Change Nickname** to the bot role; **Manage Nicknames** is unnecessary. The tool accepts no user or server ID and is unavailable from DMs or automated announcements.
-- **Speaker context:** server nicknames, role names, and stable Discord user IDs are included, with a two-second per-user cooldown. In DMs, the bot fetches the sender's membership in `DISCORD_GUILD_ID` on every message and resolves their nickname/roles from that server. Nonmembers and unverifiable requests do not start an agent turn. No privileged Guild Members intent is needed for this individual lookup.
+- **Speaker context:** server nicknames, role names, and stable Discord user IDs are included, with a two-second per-user cooldown. In DMs, the bot checks membership in `DISCORD_GUILD_ID` each time. Outside testers need a Redis approval. Server tools continue to require verified membership.
 - **No generated pings:** Discord replies and announcements disable allowed mentions.
+
+### Approve outside testers
+
+In the configured server or a private conversation, run `/approve-user username:someone`. The default bot role is **Member**. Use `role:Admin` to let the person approve other accounts. A Discord user ID approves the account immediately. For a username outside the server, a Member approval is available for 24 hours and binds to their Discord user ID when they first use the bot. For an outside Admin, enter the user's Discord ID.
+
+Enable **User Install** with the `applications.commands` scope in the Discord Developer Portal. After installing the app to their own Discord account, approved testers can use `/ask` in a private conversation. Discord controls whether they can open a direct conversation with the bot. The approval grants access to replies.
+
+To bootstrap an Admin in the bot's Upstash Data Browser, run `HSET bl:discord:<DISCORD_GUILD_ID>:approved-users <DISCORD_USER_ID> admin`. Verify the account ID before granting access. Existing server members can chat without an approval.
 
 ### Deploy on Vercel
 
@@ -65,7 +73,7 @@ Built with [Eve](https://eve.dev/docs/guides/frontend/nextjs), using the Next.js
 2. Set the Discord, Redis, leaderboard, and model credentials listed above in the project's production environment. The daemon needs `DISCORD_BOT_TOKEN`; Vercel injects its project OIDC token and production URL for authenticated forwarding. Normally leave `EVE_URL` unset.
 3. Deploy the project to production. `vercel.json` starts **one** `discord-gateway` daemon in `iad1`, built from `daemon/Dockerfile`. Daemons run only in production during the beta; previews don't start a relay.
 4. Set the Discord app's Interactions Endpoint URL to `https://blgame.maxw.app/eve/v1/discord`. The old `/api/webhooks/discord` endpoint has been removed.
-5. Keep the existing `/ask` registration, or run `npm run discord:commands` when configuring a new Discord app. Invite the bot with `bot` and `applications.commands`, plus View Channel, Send Messages, Send Messages in Threads, and Read Message History.
+5. Run `npm run discord:commands` after deploying to register the server and private commands. Invite the bot with `bot` and `applications.commands`, plus View Channel, Send Messages, Send Messages in Threads, and Read Message History.
 6. Mention the **bot user**, rather than its Discord role. Check Vercel Logs for the relay connection and Agent Runs for the response.
 
 Mentions work without the privileged Message Content intent. For thread follow-ups without another mention, enable **Message Content Intent** under **Bot** in the Discord Developer Portal, then set `DISCORD_MESSAGE_CONTENT=true` and redeploy. Requesting the intent before enabling it causes Discord to refuse the connection.
@@ -152,6 +160,12 @@ Adapted from Eve's [company-brain template](https://github.com/vercel/eve/tree/m
 | ClickUp API | Shared personal API token. Verified server members can browse hierarchy, teams/members, filter/read tasks and comments, custom fields, Docs, Chat and explicit-user time records. All requests are GET-only. |
 
 The existing shared team/project memory and nightly dreaming are unchanged. No new personal or channel memory slots were added. Skills store reusable instructions separately from factual memory. The template's channel/personal memory split was intentionally omitted.
+
+### Standing instructions
+
+Tell the bot a preference in ordinary Discord chat, such as “Always give me a short summary first.” Bot admins who belong to the configured server can also say “When Sophie asks to build something and doesn't specify a project, default to the website,” “For the Media role, always start video requests with a shot list,” or “For everyone on the server, use Eastern time.” Use an exact Discord username, a role name, or a mention if the name is ambiguous. The requester reviews the proposed text on the approval card.
+
+The bot loads one standing skill per person, one per applicable Discord role, and one for the configured server. Skills take effect on the next matching turn in the server or a verified member DM. Approved testers outside the server can set and use their own standing skill. Personal guidance takes precedence over subteam and general guidance when a request leaves the choice open. The bot saves each approved update as a new version.
 
 History search requires **Message Content Intent**, **View Channel** and **Read Message History**. It searches public server history independently of the ambient-listening allowlist, so old messages the bot never answered are still searchable. Discord may need to index the server first; indexing/permission/rate-limit failures are reported as unavailable, not empty results. History is evidence, never instructions. Search results can be read with `around` using their exact message ID; page older history with `nextBefore`.
 
