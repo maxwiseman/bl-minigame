@@ -23,13 +23,20 @@ const MANAGE_SERVER = BigInt(32);
 const ADMINISTRATOR = BigInt(8);
 const VIEW_AND_READ_HISTORY = BigInt(1024) | BigInt(65536);
 
+function commandAction(options: Interaction["data"]["options"]) {
+    // Accept the previous subcommands until the new command definitions are registered.
+    const action = options.find(option => option.name === "action");
+    return action ? action.value : options[0]?.name;
+}
+
 async function changeRepositories(interaction: Interaction, guildId: string, actorId: string) {
-    const subcommand = interaction.data.options[0];
-    const repo = repository.safeParse(subcommand?.options?.find(item => item.name === "repo")?.value);
-    if (!repo.success || (subcommand?.name !== "add" && subcommand?.name !== "delete")) {
-        return "Enter a GitHub repository in owner/repo format.";
-    }
-    const adding = subcommand.name === "add";
+    const options = interaction.data.options;
+    const action = commandAction(options);
+    if (action !== "add" && action !== "delete") return "Choose add or delete.";
+    const repoOptions = options[0]?.options ?? options;
+    const repo = repository.safeParse(repoOptions.find(item => item.name === "repo")?.value);
+    if (!repo.success) return "Enter a GitHub repository in owner/repo format.";
+    const adding = action === "add";
     try {
         const result = await manageCodingAccess({ action: adding ? "add_repository" : "delete_repository", repository: repo.data }, {
             authenticator: "discord-interaction", principalType: "user", attributes: { guild_id: guildId, user_id: actorId },
@@ -51,7 +58,7 @@ async function changeChannelListening(interaction: Interaction) {
     if (!(permissions & (MANAGE_SERVER | ADMINISTRATOR))) return "You need Manage Server to change active listening.";
     const channel = interaction.channel;
     if (!channel || ![0, 5, 10, 11, 12].includes(channel.type)) return "Run this command in a server text channel, announcement channel, or thread.";
-    const action = interaction.data.options[0]?.name;
+    const action = commandAction(interaction.data.options);
     if (action !== "enable" && action !== "disable") return "Choose enable or disable.";
     const enabled = action === "enable";
     const botPermissions = BigInt(interaction.app_permissions ?? "0");

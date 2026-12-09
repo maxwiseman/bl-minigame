@@ -90,7 +90,7 @@ When moving an existing deployment, first deploy Eve with the shared secret, the
 
 Enable **Message Content Intent** under **Bot** in the Discord Developer Portal. Set `DISCORD_MESSAGE_CONTENT=true` in the relay's environment and restart it. The bot needs View Channel and Read Message History in each watched channel.
 
-After deploying Eve and registering the commands, members with **Manage Server** can run `/listen enable` or `/listen disable` in the channel or thread they want to change. The change applies to active listening and nightly review without a redeploy. Threads are configured separately from their parent channels.
+After deploying Eve and registering the commands, members with **Manage Server** can run `/listen` in the channel or thread they want to change and select **Enable** or **Disable** in the `action` field. The change applies to active listening and nightly review without a redeploy. Threads are configured separately from their parent channels.
 
 In Vercel, `DISCORD_AMBIENT_CHANNEL_IDS` can still supply comma-separated defaults. A saved enable or disable overrides the default for that channel. With no defaults or enabled overrides, active listening and review are off. If Discord rejects Message Content Intent with code 4014, the relay falls back to mentions and DMs. After enabling the intent, restart the relay to restore active listening.
 
@@ -138,7 +138,7 @@ The `coding_access` tool manages the Redis policy:
 - Membership/roles are verified with Discord on every action, including verified DMs. Ambient messages and scheduled/service callers cannot authorize GitHub commands or access changes.
 - Non-managers can list only their accessible repos. Policy mutations recheck manager roles against the latest Redis policy atomically and append an audit entry.
 
-In the configured server, coding managers can run `/repos add repo:org/reponame` or `/repos delete repo:org/reponame`. Add the repo to the GitHub App installation separately. Deleting a repo from the bot also removes its repo-specific user grants. Users with a grant for all enabled repos can access a repo as soon as it is enabled.
+In the configured server, coding managers can run `/repos`, select **Add** or **Delete** in the `action` field, and enter `org/reponame` in the `repo` field. Add the repo to the GitHub App installation separately. Deleting a repo from the bot also removes its repo-specific user grants. Users with a grant for all enabled repos can access a repo as soon as it is enabled.
 
 Redis stores the policy at an environment/project/guild-scoped `bl:coding:…:policy` key and a capped 1,000-entry access audit. Eve manages session state and Sandbox files separately. The Sandbox uses 2 vCPUs and a 20-minute runtime timeout; this is not an overall coding-task deadline. `CODING_NETWORK_HOSTS` optionally replaces the package-registry/GitHub host allowlist for repositories needing other dependencies. Sandbox preparation and runtime need Vercel credentials; deployments supply these automatically, while local builds use the linked project's OIDC credentials. CI and human review determine whether a draft is ready to merge.
 

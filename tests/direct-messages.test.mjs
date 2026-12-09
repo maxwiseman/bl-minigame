@@ -169,7 +169,7 @@ function approvalCommand(options, signed = true) {
 const managerInteraction = { guild_id: "200", member: { user: { id: "400" }, permissions: "32" } };
 
 test("repo commands normalize one repo and use the coding manager policy", async () => {
-    const command = name => ({ name: "repos", options: [{ name, options: [{ name: "repo", value: "SSTA/Ascent" }] }] });
+    const command = value => ({ name: "repos", options: [{ name: "action", value }, { name: "repo", value: "SSTA/Ascent" }] });
     for (const [subcommand, action] of [["add", "add_repository"], ["delete", "delete_repository"]]) {
         await slashCommand(command(subcommand), managerInteraction);
         const mutation = requests.find(request => request.options.body?.includes("access-audit"));
@@ -186,7 +186,7 @@ test("repo commands normalize one repo and use the coding manager policy", async
 
 test("listening commands persist an override for the current channel with Manage Server", async () => {
     const channelInteraction = { ...managerInteraction, channel: { id: "100", type: 0 }, app_permissions: "66560" };
-    const command = name => ({ name: "listen", options: [{ name }] });
+    const command = value => ({ name: "listen", options: [{ name: "action", value }] });
     assert.equal((await slashCommand(command("enable"), channelInteraction, false)).status, 401);
     assert.equal((await slashCommand(command("enable"), { ...channelInteraction, guild_id: "201" })).status, 200);
     assert.equal(requests.length, 0);

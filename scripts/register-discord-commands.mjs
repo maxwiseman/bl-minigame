@@ -37,20 +37,22 @@ const guildCommands = [
     {
         name: "repos",
         description: "Manage the bot's coding repositories",
-        options: ["add", "delete"].map(name => ({
-            type: 1, name,
-            description: name === "add" ? "Enable a coding repository" : "Remove a coding repository from the bot",
-            options: [{ type: 3, name: "repo", description: "GitHub owner/repo", required: true, max_length: 150 }],
-        })),
+        options: [
+            {
+                type: 3, name: "action", description: "Add or delete a coding repository", required: true,
+                choices: [{ name: "Add", value: "add" }, { name: "Delete", value: "delete" }],
+            },
+            { type: 3, name: "repo", description: "GitHub owner/repo", required: true, max_length: 150 },
+        ],
     },
     {
         name: "listen",
         description: "Manage active listening and nightly review in this channel",
         default_member_permissions: "32", // Manage Server
-        options: ["enable", "disable"].map(name => ({
-            type: 1, name,
-            description: name === "enable" ? "Start listening in this channel" : "Stop listening in this channel",
-        })),
+        options: [{
+            type: 3, name: "action", description: "Enable or disable listening in this channel", required: true,
+            choices: [{ name: "Enable", value: "enable" }, { name: "Disable", value: "disable" }],
+        }],
     },
 ];
 
