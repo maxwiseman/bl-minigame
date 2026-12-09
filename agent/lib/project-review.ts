@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { defaultNamespace } from "eve/memory";
 import { z } from "zod";
-import { ambientChannelIds } from "./ambient/goals";
+import { listeningChannels } from "./ambient/channels";
+import type { getRedis } from "./redis";
 
 const id = z.string().regex(/^\d+$/);
 const messageSchema = z.object({
@@ -20,7 +21,7 @@ export function reviewPrefix() {
     return `bl:project-review:${namespace}:${process.env.DISCORD_GUILD_ID}`;
 }
 
-export interface ReviewStore {
+export interface ReviewStore extends Pick<ReturnType<typeof getRedis>, "hgetall"> {
     get<T>(key: string): Promise<T | null>;
     set(key: string, value: unknown, options: { ex: number }): Promise<unknown>;
     eval(script: string, keys: string[], args: string[]): Promise<unknown>;
@@ -36,9 +37,10 @@ interface ReviewBatch {
     messageCount: number;
 }
 
-function configuration() {
+async function configuration(store: ReviewStore) {
+    const channels = [...await listeningChannels(store)].map(channel => id.parse(channel));
+    if (!channels.length) return null;
     const guildId = id.parse(process.env.DISCORD_GUILD_ID);
-    const channels = [...ambientChannelIds()].map(channel => id.parse(channel));
     return { guildId, channels };
 }
 
@@ -54,8 +56,9 @@ async function discord(path: string, signal: AbortSignal) {
 }
 
 export async function readProjectChannels(store: ReviewStore, channelId: string | undefined, readCallId: string, signal: AbortSignal) {
-    if (!ambientChannelIds().size) return { disabled: true, channels: [] };
-    const { guildId, channels } = configuration();
+    const config = await configuration(store);
+    if (!config) return { disabled: true, channels: [] };
+    const { guildId, channels } = config;
     if (!channelId) return { channels };
     if (!channels.includes(channelId)) throw new Error("Channel is not enabled for ambient listening.");
     const channel = z.object({ guild_id: id, name: z.string().optional() })
@@ -113,8 +116,10 @@ export async function completeProjectReview(store: ReviewStore, input: { reviewI
     const batchKey = `${reviewPrefix()}:batch:${input.reviewId}`;
     const batch = await store.get<ReviewBatch>(batchKey);
     if (!batch) throw new Error("Review batch expired or was already committed; read the channel again.");
-    const { guildId, channels } = configuration();
-    if (batch.guildId !== guildId || !channels.includes(batch.channelId)) throw new Error("Review channel is no longer enabled.");
+    const config = await configuration(store);
+    if (!config || batch.guildId !== config.guildId || !config.channels.includes(batch.channelId)) {
+        throw new Error("Review channel is no longer enabled.");
+    }
     let readSeen = false;
     let saved = false;
     for (const message of messages) {

@@ -26,8 +26,9 @@ const message = (n, extra = {}) => ({
     id: nextId(n), content: "The radio link uses XBees", timestamp: new Date().toISOString(),
     edited_timestamp: null, author: { id: "10", username: "Max" }, ...extra,
 });
-let rows, requests, page, channelGuild, failHistory;
+let rows, requests, page, channelGuild, failHistory, listening;
 const store = {
+    async hgetall() { return listening; },
     async get(key) { return rows.get(key) ?? null; },
     async set(key, value) { rows.set(key, value); },
     async eval(_script, keys, args) {
@@ -49,7 +50,7 @@ beforeEach(() => {
     process.env.DISCORD_AMBIENT_CHANNEL_IDS = "100,101";
     process.env.DISCORD_BOT_TOKEN = "test-only";
     process.env.VERCEL_ENV = "test";
-    rows = new Map(); requests = []; page = [message(2), message(1)]; channelGuild = "200"; failHistory = false;
+    rows = new Map(); requests = []; page = [message(2), message(1)]; channelGuild = "200"; failHistory = false; listening = null;
     globalThis.fetch = async (url) => {
         requests.push(String(url));
         if (String(url).includes("/messages?")) {
@@ -132,6 +133,14 @@ test("restricts history to enabled channels in the configured guild", async () =
     assert.equal(requests.length, 1);
     process.env.DISCORD_AMBIENT_CHANNEL_IDS = "";
     assert.equal((await readProjectChannels(store, undefined, "read-1", signal)).disabled, true);
+});
+
+test("nightly review uses live overrides and rejects completion after disabling a channel", async () => {
+    const batch = await readProjectChannels(store, "100", "read-1", signal);
+    listening = { 100: "disabled", 102: "enabled" };
+    assert.deepEqual(await readProjectChannels(store, undefined, "read-1", signal), { channels: ["101", "102"] });
+    await assert.rejects(completeProjectReview(store, { reviewId: batch.reviewId, summary: "Reviewed" }, reviewed), /no longer enabled/);
+    await assert.rejects(readProjectChannels(store, "100", "read-2", signal), /not enabled/);
 });
 
 test("users and announcements cannot invoke background review tools", async () => {

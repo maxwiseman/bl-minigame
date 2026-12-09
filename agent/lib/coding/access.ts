@@ -12,6 +12,7 @@ export const policySchema = z.object({
 });
 export type Policy = z.infer<typeof policySchema>;
 export type Caller = { authenticator?: string; principalType: string; attributes: Record<string, unknown> };
+export class CodingAccessError extends Error {}
 
 export function codingPrefix() {
     return `bl:coding:${defaultNamespace({ appRoot: process.cwd(), node: "root", slot: "coding" })}:${process.env.DISCORD_GUILD_ID}`;
@@ -23,7 +24,7 @@ export async function codingPolicy(): Promise<Policy> {
     let policy = await redis.get<Policy>(key);
     if (!policy) {
         const roles = (process.env.CODING_ADMIN_ROLE_IDS ?? "").split(",").map(value => value.trim()).filter(Boolean);
-        if (!roles.length) throw new Error("Coding permissions need setup: configure CODING_ADMIN_ROLE_IDS once to seed Redis.");
+        if (!roles.length) throw new CodingAccessError("Coding permissions need setup: configure CODING_ADMIN_ROLE_IDS once to seed Redis.");
         const seed = policySchema.parse({ roles, repositories: (process.env.CODING_REPOSITORIES ?? "").split(",").map(value => value.trim()).filter(Boolean), users: {} });
         await redis.set(key, seed, { nx: true });
         policy = await redis.get<Policy>(key);
@@ -41,7 +42,7 @@ export async function codingMember(caller: Caller | null | undefined) {
         throw new Error("Coding actions require a direct request from a verified member of the configured Discord server.");
     }
     const member = await directMessageMember(userId);
-    if (!member) throw new Error("You are no longer a member of the configured Discord server.");
+    if (!member) throw new CodingAccessError("You are no longer a member of the configured Discord server.");
     return { userId, roles: member.member.roles };
 }
 
@@ -66,6 +67,7 @@ export const accessInput = z.discriminatedUnion("action", [
     z.object({ action: z.literal("revoke_user"), userId: discordId, repository: repository.optional() }).strict(),
     z.object({ action: z.literal("set_roles"), roleIds: z.array(discordId).min(1).max(50) }).strict(),
     z.object({ action: z.literal("set_repositories"), repositories: z.array(repository).max(100) }).strict(),
+    z.object({ action: z.enum(["add_repository", "delete_repository"]), repository }).strict(),
 ]);
 
 // Recheck manager roles against the latest Redis policy inside the mutation, preventing
@@ -79,6 +81,23 @@ if not manager then return 0 end
 local input = cjson.decode(ARGV[2])
 if input.action == 'set_roles' then p.roles = input.roleIds
 elseif input.action == 'set_repositories' then p.repositories = input.repositories
+elseif input.action == 'add_repository' then
+  for _, repo in ipairs(p.repositories) do if repo == input.repository then return 2 end end
+  if #p.repositories >= 100 then return -3 end
+  table.insert(p.repositories, input.repository)
+elseif input.action == 'delete_repository' then
+  local remaining = {}
+  for _, repo in ipairs(p.repositories) do
+    if repo ~= input.repository then table.insert(remaining, repo) end
+  end
+  if #remaining == #p.repositories then return 2 end
+  p.repositories = remaining
+  for userId, grants in pairs(p.users) do
+    for i = #grants, 1, -1 do
+      if grants[i] == input.repository then table.remove(grants, i) end
+    end
+    if #grants == 0 then p.users[userId] = nil end
+  end
 else
   local grants = p.users[input.userId] or {}
   local grant = input.repository or '*'
@@ -110,7 +129,7 @@ export async function manageCodingAccess(input: z.infer<typeof accessInput>, cal
     const member = await codingMember(caller);
     const policy = await codingPolicy();
     if (input.action === "list" && !isCodingManager(policy, member.roles)) return { repositories: policy.repositories.filter(repo => canRequestChanges(policy, member.userId, member.roles, repo)), manager: false };
-    if (!isCodingManager(policy, member.roles)) throw new Error("Only members holding a configured coding manager role may manage access. User grants cannot be delegated.");
+    if (!isCodingManager(policy, member.roles)) throw new CodingAccessError("Only members holding a configured coding manager role may manage access. User grants cannot be delegated.");
     if (input.action === "list") return policy;
     if (input.action === "grant_user" && !await directMessageMember(input.userId)) throw new Error("The recipient must belong to the configured Discord server.");
     if (input.action === "set_roles") {
@@ -126,6 +145,8 @@ export async function manageCodingAccess(input: z.infer<typeof accessInput>, cal
         JSON.stringify(member.roles), JSON.stringify(input),
         JSON.stringify({ actor: member.userId, at: new Date().toISOString(), ...input }),
     ]);
-    if (result !== 1) throw new Error(result === -1 ? "Enable that repository before granting access to it." : result === -2 ? "This user has global access. Revoke all their grants first, then grant only the intended repositories." : "Your manager role is no longer authorized.");
+    if (result === 2) return { updated: false, ...input };
+    if (result === -3) throw new CodingAccessError("The bot supports up to 100 enabled coding repositories.");
+    if (result !== 1) throw new CodingAccessError(result === -1 ? "Enable that repository before granting access to it." : result === -2 ? "This user has global access. Revoke all their grants first, then grant only the intended repositories." : "Your manager role is no longer authorized.");
     return { updated: true, ...input };
 }

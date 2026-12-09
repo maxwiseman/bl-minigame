@@ -46,6 +46,8 @@ beforeEach(() => {
             const commands = JSON.parse(options.body);
             const result = ([command, ...args]) => {
                 if (command === "hget") return { result: actorRole };
+                if (command === "get" && args[0].endsWith(":policy")) return { result: { roles: ["600"], repositories: [], users: {} } };
+                if (command === "eval" && args[2]?.endsWith(":policy")) return { result: 1 };
                 if (command === "eval" && args.length === 7) return { result: args[5] ? args[6] : "pending" };
                 return { result: command === "eval" ? Number(hasApproval) : "OK" };
             };
@@ -143,12 +145,11 @@ test("approved outside testers can chat with personal memory", async () => {
     assert(!requests.some(request => request.url.endsWith("/roles")));
 });
 
-async function approvalCommand(options, signed = true) {
+async function slashCommand(data, actor, signed = true) {
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
     process.env.DISCORD_PUBLIC_KEY = publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("hex");
     const body = JSON.stringify({
-        type: 2, data: { name: "approve-user", options },
-        application_id: "500", token: "test-interaction", user: { id: "400" },
+        type: 2, data, application_id: "500", token: "test-interaction", ...actor,
     });
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = signed ? sign(null, Buffer.from(timestamp + body), privateKey).toString("hex") : "0".repeat(128);
@@ -160,6 +161,47 @@ async function approvalCommand(options, signed = true) {
     await Promise.all(work);
     return response;
 }
+
+function approvalCommand(options, signed = true) {
+    return slashCommand({ name: "approve-user", options }, { user: { id: "400" } }, signed);
+}
+
+const managerInteraction = { guild_id: "200", member: { user: { id: "400" }, permissions: "32" } };
+
+test("repo commands normalize one repo and use the coding manager policy", async () => {
+    const command = name => ({ name: "repos", options: [{ name, options: [{ name: "repo", value: "SSTA/Ascent" }] }] });
+    for (const [subcommand, action] of [["add", "add_repository"], ["delete", "delete_repository"]]) {
+        await slashCommand(command(subcommand), managerInteraction);
+        const mutation = requests.find(request => request.options.body?.includes("access-audit"));
+        assert(mutation);
+        assert(JSON.parse(mutation.options.body).flat().includes(JSON.stringify({ action, repository: "ssta/ascent" })));
+        assert.match(JSON.parse(requests.at(-1).options.body).content, /ssta\/ascent/);
+        requests.length = 0;
+    }
+    member.roles = [];
+    await slashCommand(command("add"), managerInteraction);
+    assert(!requests.some(request => request.options.body?.includes("access-audit")));
+    assert.match(JSON.parse(requests.at(-1).options.body).content, /coding manager role/);
+});
+
+test("listening commands persist an override for the current channel with Manage Server", async () => {
+    const channelInteraction = { ...managerInteraction, channel: { id: "100", type: 0 }, app_permissions: "66560" };
+    const command = name => ({ name: "listen", options: [{ name }] });
+    assert.equal((await slashCommand(command("enable"), channelInteraction, false)).status, 401);
+    assert.equal((await slashCommand(command("enable"), { ...channelInteraction, guild_id: "201" })).status, 200);
+    assert.equal(requests.length, 0);
+    for (const [subcommand, setting] of [["enable", "enabled"], ["disable", "disabled"]]) {
+        const response = await slashCommand(command(subcommand), channelInteraction);
+        assert.deepEqual(await response.json(), { type: 5, data: { flags: 64 } });
+        const [verb, , field, value] = JSON.parse(requests[0].options.body).flat();
+        assert.deepEqual([verb, field, value], ["hset", "100", setting]);
+        assert.match(JSON.parse(requests.at(-1).options.body).content, new RegExp(`now ${setting}`));
+        requests.length = 0;
+    }
+    await slashCommand(command("enable"), { ...channelInteraction, member: { ...channelInteraction.member, permissions: "0" } });
+    assert.equal(requests.length, 1);
+    assert.match(JSON.parse(requests[0].options.body).content, /need Manage Server/);
+});
 
 test("forged approval interactions never touch Redis", async () => {
     const response = await approvalCommand([{ name: "username", value: "tester" }], false);

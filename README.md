@@ -42,7 +42,7 @@ Open [http://localhost:3000](http://localhost:3000). Without credentials the gam
 | `AI_GATEWAY_API_KEY` | Local only; on Vercel, AI Gateway uses OIDC |
 | `EVE_URL` | Optional agent origin override; normally omitted on Vercel |
 | `DISCORD_RELAY_SECRET` | Shared secret for forwarding messages from ServerOS to Eve on Vercel |
-| `DISCORD_AMBIENT_CHANNEL_IDS` | Comma-separated channel IDs for ambient listening; empty disables it |
+| `DISCORD_AMBIENT_CHANNEL_IDS` | Default channel IDs for active listening and nightly review. Discord overrides take precedence. |
 | `FX_MODEL` | Optional coding model for the fx harness; independent of the main conversation model |
 | `CLICKUP_API_TOKEN` | Optional shared ClickUp personal API token; kept server-side and used only for fixed read endpoints |
 | `CLICKUP_WORKSPACE_ID` | Shared ClickUp Workspace ID; optional only when the token can access exactly one Workspace |
@@ -88,13 +88,11 @@ When moving an existing deployment, first deploy Eve with the shared secret, the
 
 ### Ambient listening
 
-Enable **Message Content Intent** under **Bot** in the Discord Developer Portal. Set `DISCORD_MESSAGE_CONTENT=true` in the relay's environment. Set the following in Vercel Production for Eve, then redeploy the relay and Eve:
+Enable **Message Content Intent** under **Bot** in the Discord Developer Portal. Set `DISCORD_MESSAGE_CONTENT=true` in the relay's environment and restart it. The bot needs View Channel and Read Message History in each watched channel.
 
-```text
-DISCORD_AMBIENT_CHANNEL_IDS=123456789012345678,234567890123456789
-```
+After deploying Eve and registering the commands, members with **Manage Server** can run `/listen enable` or `/listen disable` in the channel or thread they want to change. The change applies to active listening and nightly review without a redeploy. Threads are configured separately from their parent channels.
 
-Only those exact channels are watched; list thread IDs separately if needed. Empty or missing configuration disables ambient listening. Configuring any channel automatically requests Message Content Intent in the daemon, so enable it in Discord first. If Discord rejects that intent with code 4014, the relay falls back to mentions and DMs; after enabling the intent, restart the daemon to restore ambient listening. The bot also needs View Channel and Read Message History in each watched channel.
+In Vercel, `DISCORD_AMBIENT_CHANNEL_IDS` can still supply comma-separated defaults. A saved enable or disable overrides the default for that channel. With no defaults or enabled overrides, active listening and review are off. If Discord rejects Message Content Intent with code 4014, the relay falls back to mentions and DMs. After enabling the intent, restart the relay to restore active listening.
 
 Unmentioned messages are screened by the AI SDK's `experimental_decide` using OpenAI's native Decisions model (`openai/gpt-6-luna-decisions`) through the existing AI Gateway authentication. The filter and agent see up to ten preceding messages (up to 2,000 characters each), with the bot's own messages labeled. Mentions also receive this context, including earlier questions they refer back to. Clearly irrelevant messages start no agent turn; uncertainty or screening errors pass the message to the agent, which can call `no_reply`. All accepted Gateway messages—mentions, replies and ambient follow-ups—share one session per Discord channel. Threads and DMs are separate Discord channels. Direct requests bypass screening. `turnPolicy: "steer"` lets corrections from the current turn's caller join immediately rather than waiting for completion; Eve still queues messages from another authenticated caller. Slash commands and proactive scheduled/announcement sessions keep their native separate routing.
 
@@ -108,7 +106,7 @@ The goals in `agent/lib/ambient/goals.ts` cover questions and advice requests ad
 
 `agent/schedules/dream.ts` runs quietly at **08:00 UTC daily** (3am Eastern in winter, 4am in summer), using Eve's native Vercel Schedules integration. No public endpoint or `CRON_SECRET` is needed. Deploy with Vercel CLI **65.14.0 or newer** if building locally. The first deployed run starts the review; this change does not backfill the database during development.
 
-The review reads **every channel explicitly listed in `DISCORD_AMBIENT_CHANNEL_IDS`**, independently of the Decisions filter. It starts with the previous seven days on first use, then works through new messages in 50-message pages. List thread IDs explicitly; it does not discover child threads. It needs `DISCORD_GUILD_ID`, Discord credentials, Message Content Intent, View Channel, and Read Message History. Empty channel configuration disables review work.
+The review reads **every channel enabled for active listening**, independently of the Decisions filter. It starts with the previous seven days on first use, then works through new messages in 50-message pages. It needs `DISCORD_GUILD_ID`, Discord credentials, Message Content Intent, View Channel, and Read Message History. Empty channel configuration disables review work.
 
 The agent reconciles useful rocket facts and dated progress, blockers, decisions and next steps with its existing notes, retaining source-message links and uncertainty. Bot replies are context, not evidence about the real rocket. No Discord reply is posted. A checkpoint advances only after a successful memory save or an explicit explanation that the page contains nothing new worth learning. Failed/uncommitted pages are revisited; other channels can continue. Redis keeps environment-scoped cursors and a small latest-review audit per channel. Memory consolidation remains model-driven: check important claims against their sources.
 
@@ -139,6 +137,8 @@ The `coding_access` tool manages the Redis policy:
 - User grants cover one repo or all enabled repos. They permit requesting changes, never granting access to others.
 - Membership/roles are verified with Discord on every action, including verified DMs. Ambient messages and scheduled/service callers cannot authorize GitHub commands or access changes.
 - Non-managers can list only their accessible repos. Policy mutations recheck manager roles against the latest Redis policy atomically and append an audit entry.
+
+In the configured server, coding managers can run `/repos add repo:org/reponame` or `/repos delete repo:org/reponame`. Add the repo to the GitHub App installation separately. Deleting a repo from the bot also removes its repo-specific user grants. Users with a grant for all enabled repos can access a repo as soon as it is enabled.
 
 Redis stores the policy at an environment/project/guild-scoped `bl:coding:…:policy` key and a capped 1,000-entry access audit. Eve manages session state and Sandbox files separately. The Sandbox uses 2 vCPUs and a 20-minute runtime timeout; this is not an overall coding-task deadline. `CODING_NETWORK_HOSTS` optionally replaces the package-registry/GitHub host allowlist for repositories needing other dependencies. Sandbox preparation and runtime need Vercel credentials; deployments supply these automatically, while local builds use the linked project's OIDC credentials. CI and human review determine whether a draft is ready to merge.
 

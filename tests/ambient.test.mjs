@@ -37,6 +37,7 @@ let history;
 let posts;
 let botMember;
 let failMember;
+let listening;
 const context = { discord: { applicationId: "500", post: async (text) => posts.push(text), startTyping: async () => {} } };
 const message = {
     id: "300", channelId: "100", guildId: "200", content: "Who's winning at Big Liquid?",
@@ -45,7 +46,7 @@ const message = {
 };
 
 beforeEach(() => {
-    requests = []; posts = []; probability = 0.9; failDecision = false; allowCooldown = true; history = [];
+    requests = []; posts = []; probability = 0.9; failDecision = false; allowCooldown = true; history = []; listening = {};
     process.env.DISCORD_AMBIENT_CHANNEL_IDS = "100";
     process.env.DISCORD_APPLICATION_ID = "500";
     process.env.DISCORD_GUILD_ID = "200";
@@ -62,9 +63,11 @@ beforeEach(() => {
         if (target.includes("/members/")) return failMember ? new Response(null, { status: 403 }) : Response.json(botMember);
         if (target.startsWith("https://discord.invalid/")) return Response.json(history);
         if (target.startsWith("https://redis.invalid")) {
-            return Response.json(target.endsWith("/pipeline")
-                ? [{ result: allowCooldown ? "OK" : null }]
-                : { result: allowCooldown ? "OK" : null });
+            const commands = JSON.parse(options.body);
+            const result = ([verb, , channel]) => ({
+                result: verb === "hget" ? listening[channel] ?? null : allowCooldown ? "OK" : null,
+            });
+            return Response.json(target.endsWith("/pipeline") ? commands.map(result) : result(commands));
         }
         throw new Error(`Unexpected request: ${target}`);
     };
@@ -101,7 +104,16 @@ test("unlisted channels, bots, and empty messages never call the filter", async 
         { ...message, author: { ...message.author, isBot: true } },
         { ...message, content: " " },
     ]) assert.equal(await onDiscordMessage(context, candidate), null);
-    assert.equal(requests.length, 0);
+    assert.equal(requests.length, 1);
+    assert.match(requests[0].options.body, /hget/);
+});
+
+test("live overrides enable unlisted channels, disable defaults, and never apply to foreign servers", async () => {
+    listening = { 100: "disabled", 999: "enabled" };
+    assert.equal(await onDiscordMessage(context, message), null);
+    assert.equal(await onDiscordMessage(context, { ...message, channelId: "999", guildId: "201" }), null);
+    assert.equal(requests.length, 1);
+    assert.equal((await onDiscordMessage(context, { ...message, channelId: "999" })).auth.attributes.ambient, "true");
 });
 
 test("context is chronological and truncates earlier message text", async () => {
@@ -154,7 +166,7 @@ test("ambient messages receive selective-reply guidance in a shared channel sess
 test("screened-out messages never consume a user cooldown", async () => {
     probability = 0.05;
     assert.equal(await onDiscordMessage(context, message), null);
-    assert.equal(requests.some((entry) => entry.url.startsWith("https://redis.invalid")), false);
+    assert.equal(requests.some((entry) => entry.url.startsWith("https://redis.invalid") && /"set"/.test(entry.options.body)), false);
 });
 
 test("ambient cooldowns do not post a slowdown message", async () => {

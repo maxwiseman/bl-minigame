@@ -2,7 +2,8 @@ import { defaultDiscordAuth, defaultDiscordMessageAuth, discordChannel, type Dis
 import { defineChannel } from "eve/channels";
 import { httpBasic, localDev, vercelOidc } from "eve/channels/auth";
 import { recentChannelContext, skipAmbientMessage } from "../lib/ambient/filter";
-import { ambientChannelIds, AMBIENT_CONTEXT } from "../lib/ambient/goals";
+import { AMBIENT_CONTEXT } from "../lib/ambient/goals";
+import { isChannelListening } from "../lib/ambient/channels";
 import { handleAccessInteraction } from "../lib/discord-approval-command";
 import { hasBotAccess } from "../lib/discord-approvals";
 import { directMessageMember, memberContext, takeCooldown } from "../lib/discord-members";
@@ -102,7 +103,8 @@ export async function onDiscordMessage(ctx: DiscordContext, message: DiscordGate
         void ctx.discord.startTyping().catch(() => {});
     }
     const ambient = !message.addressed;
-    if (ambient && (!message.guildId || !ambientChannelIds().has(message.channelId) || !message.content.trim())) return null;
+    if (ambient && (!message.guildId || message.guildId !== process.env.DISCORD_GUILD_ID || !message.content.trim()
+        || !await isChannelListening(message.channelId))) return null;
     const member = message.raw.member as { nick?: string; roles?: string[] } | undefined;
     const speaker = await resolveSpeaker(message.author, message.guildId, member, text => ctx.discord.post(text));
     if (!speaker) return null;
