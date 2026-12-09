@@ -37,7 +37,7 @@ let history;
 let posts;
 let botMember;
 let failMember;
-const context = { discord: { applicationId: "500", post: async (text) => posts.push(text) } };
+const context = { discord: { applicationId: "500", post: async (text) => posts.push(text), startTyping: async () => {} } };
 const message = {
     id: "300", channelId: "100", guildId: "200", content: "Who's winning at Big Liquid?",
     author: { id: "400", username: "PLAYER", isBot: false },
@@ -124,6 +124,23 @@ test("addressed messages bypass screening outside the allowlist", async () => {
     assert.equal(accepted.auth.attributes.ambient, "false");
     assert.equal(accepted.conversation, "channel");
     assert.equal(requests.some((entry) => entry.url.includes("/decision-model")), false);
+});
+
+test("only explicit mentions in the configured server start typing before dispatch", async () => {
+    let typingCalls = 0;
+    const discord = { ...context.discord, startTyping: () => {
+        assert.equal(requests.length, 0);
+        typingCalls++;
+        return new Promise(() => {});
+    } };
+    const mention = { ...message, addressed: true, raw: { content: "<@!500> Who's winning?" } };
+    assert(await onDiscordMessage({ discord }, mention));
+    assert.equal(typingCalls, 1);
+
+    assert.equal(await onDiscordMessage({ discord }, { ...mention, guildId: "999" }), null);
+    assert(await onDiscordMessage({ discord }, { ...message, addressed: true }));
+    assert(await onDiscordMessage({ discord }, message));
+    assert.equal(typingCalls, 1);
 });
 
 test("ambient messages receive selective-reply guidance in a shared channel session", async () => {

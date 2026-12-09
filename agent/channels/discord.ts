@@ -93,14 +93,22 @@ const DIRECT_MESSAGE_CONTEXT = "This is a DM with a verified member of the confi
 
 export async function onDiscordMessage(ctx: DiscordContext, message: DiscordGatewayMessage): Promise<DiscordMessageResult> {
     if (message.author.isBot) return null;
+    const botId = ctx.discord.applicationId ?? process.env.DISCORD_APPLICATION_ID;
+    const rawContent = message.raw.content;
+    // Eve also marks replies and follow-ups as addressed, so check the original mention.
+    const mentionsBot = message.addressed && botId && typeof rawContent === "string"
+        && (rawContent.includes(`<@${botId}>`) || rawContent.includes(`<@!${botId}>`));
+    if (!message.guildId || (message.guildId === process.env.DISCORD_GUILD_ID && mentionsBot)) {
+        void ctx.discord.startTyping().catch(() => {});
+    }
     const ambient = !message.addressed;
     if (ambient && (!message.guildId || !ambientChannelIds().has(message.channelId) || !message.content.trim())) return null;
     const member = message.raw.member as { nick?: string; roles?: string[] } | undefined;
     const speaker = await resolveSpeaker(message.author, message.guildId, member, text => ctx.discord.post(text));
     if (!speaker) return null;
     // Mentions need the conversation too, especially messages like "I'm talking to you".
-    const priorMessages = await recentChannelContext(message, ctx.discord.applicationId ?? process.env.DISCORD_APPLICATION_ID);
-    if (ambient && await skipAmbientMessage(message, priorMessages, ctx.discord.applicationId ?? process.env.DISCORD_APPLICATION_ID)) return null;
+    const priorMessages = await recentChannelContext(message, botId);
+    if (ambient && await skipAmbientMessage(message, priorMessages, botId)) return null;
     if (!(await takeCooldown(message.author.id))) {
         if (!ambient) await ctx.discord.post("Slow down! Try again in a few seconds 🚀");
         return null;

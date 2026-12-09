@@ -26,7 +26,7 @@ const message = {
     attachments: [], addressed: true, raw: {},
 };
 let requests, posts, status, member, hasApproval, actorRole;
-const ctx = { discord: { applicationId: "500", post: async text => posts.push(text) } };
+const ctx = { discord: { applicationId: "500", post: async text => posts.push(text), startTyping: async () => {} } };
 const scope = (memory, auth) => memory.scope({ session: { auth: { current: auth } } });
 
 beforeEach(() => {
@@ -75,6 +75,18 @@ test("verified DMs use server nickname, roles and exactly the server's two memor
         assert.deepEqual(scope(memory, dm.auth), scope(memory, server.auth));
     }
     assert.deepEqual(posts, []);
+});
+
+test("DMs start typing before membership checks, even when access is denied", async () => {
+    status = 404;
+    let typed = false;
+    const discord = { ...ctx.discord, startTyping: async () => {
+        assert.equal(requests.length, 0);
+        typed = true;
+    } };
+    assert.equal(await onDiscordMessage({ discord }, message), null);
+    assert(typed);
+    assert.match(posts[0], /approve your Discord username/);
 });
 
 test("team recall searches the current Discord message and tolerates search failures", async () => {
