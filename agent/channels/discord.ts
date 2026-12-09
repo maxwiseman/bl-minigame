@@ -42,9 +42,18 @@ function directContext(speaker: { guildId?: string; direct: boolean }) {
 const relaySecret = process.env.DISCORD_RELAY_SECRET;
 const verifyVercelRelay = vercelOidc();
 
+export function typeForGatewayMessage(_event: unknown, { channel }: { channel: DiscordContext }) {
+    // Discord already shows a deferred response for slash commands.
+    if (!channel.discord.interactionToken) return channel.discord.startTyping();
+}
+
 // Keep replies in the channel, as /ask and announcements have always been.
 const discord = discordChannel({
     turnPolicy: "steer",
+    events: {
+        "turn.started": typeForGatewayMessage,
+        "call.requested": typeForGatewayMessage,
+    },
     async onCommand(_ctx, interaction) {
         if (interaction.commandName !== "ask") return null;
         const speaker = await resolveSpeaker(interaction.user, interaction.guildId, interaction.member);

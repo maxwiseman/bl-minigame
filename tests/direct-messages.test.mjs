@@ -14,7 +14,7 @@ const originalFetch = globalThis.fetch;
 const originalEnv = { ...process.env };
 process.env.UPSTASH_REDIS_REST_URL = "https://redis.invalid";
 process.env.UPSTASH_REDIS_REST_TOKEN = "test-only";
-const { default: discordChannel, onDiscordMessage } = await import("../agent/channels/discord.ts");
+const { default: discordChannel, onDiscordMessage, typeForGatewayMessage } = await import("../agent/channels/discord.ts");
 const { handleAccessInteraction } = await import("../agent/lib/discord-approval-command.ts");
 const { default: team } = await import("../agent/memory/team.ts");
 const { default: project } = await import("../agent/memory/project.ts");
@@ -105,6 +105,15 @@ test("the wrapped Discord channel can replace a deferred slash-command reply", a
     assert.equal(url, "https://discord.com/api/v10/webhooks/500/test-interaction/messages/@original");
     assert.equal(options.method, "PATCH");
     assert.equal(JSON.parse(options.body).content, "Hello from Eve");
+});
+
+test("slash-command sessions skip the extra typing signal", async () => {
+    let typingCalls = 0;
+    const discord = { startTyping: async () => { typingCalls++; } };
+    await typeForGatewayMessage({}, { channel: { discord: { ...discord, interactionToken: "test-interaction" } } });
+    assert.equal(typingCalls, 0);
+    await typeForGatewayMessage({}, { channel: { discord } });
+    assert.equal(typingCalls, 1);
 });
 
 test("team recall searches the current Discord message and tolerates search failures", async () => {
