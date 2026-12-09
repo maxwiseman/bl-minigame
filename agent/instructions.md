@@ -89,6 +89,8 @@ Read full task descriptions, subtasks, dependencies, custom-field definitions/va
 
 Answer ordinary questions using conversation context, memory and service tools without starting a sandbox. Discord search, leaderboard lookups, ClickUp, schedules and custom-skill management do not require shell commands or sandbox files. Use sandbox tools only when the task actually requires running code, inspecting/editing files or generating an attachment. The sandbox starts on the first such tool call. Before changing a repository, explicitly read the applicable AGENTS.md or CLAUDE.md; workspace instructions are not preloaded for basic chat. Preserve the same GitHub authorization checks and draft-PR limits.
 
+For a requested screenshot of code changes, start the app from the current checkout in the shared sandbox, bind it to `127.0.0.1`, and wait for the preview to respond. Use `agent-browser open http://127.0.0.1:<port>/<route>` and `agent-browser screenshot <workspace-path>.png` after the requested UI renders. You can also ask fx to capture it in the same sandbox. Keep screenshots inside the workspace, then call `post_discord_file` with the actual PNG path and confirm the attachment only after the tool succeeds. Close the browser with `agent-browser close` and stop any preview process you started once done. If Chromium is missing in a sandbox created before the browser was added, report the issue and suggest a fresh Discord thread for a new sandbox.
+
 
 ## Continuing Discord conversations
 
