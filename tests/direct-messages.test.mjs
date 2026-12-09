@@ -14,7 +14,7 @@ const originalFetch = globalThis.fetch;
 const originalEnv = { ...process.env };
 process.env.UPSTASH_REDIS_REST_URL = "https://redis.invalid";
 process.env.UPSTASH_REDIS_REST_TOKEN = "test-only";
-const { onDiscordMessage } = await import("../agent/channels/discord.ts");
+const { default: discordChannel, onDiscordMessage } = await import("../agent/channels/discord.ts");
 const { handleAccessInteraction } = await import("../agent/lib/discord-approval-command.ts");
 const { default: team } = await import("../agent/memory/team.ts");
 const { default: project } = await import("../agent/memory/project.ts");
@@ -89,6 +89,22 @@ test("DMs start typing before membership checks, even when access is denied", as
     assert.equal(await onDiscordMessage({ discord }, message), null);
     assert(typed);
     assert.match(posts[0], /approve your Discord username/);
+});
+
+test("the wrapped Discord channel can replace a deferred slash-command reply", async (t) => {
+    const edit = t.mock.method(globalThis, "fetch", async () =>
+        Response.json({ id: "301", channel_id: "100" }));
+    const state = { ...discordChannel.adapter.state, applicationId: "500", channelId: "100",
+        conversationId: "300", interactionToken: "test-interaction", initialResponseSent: false };
+    assert.equal(typeof discordChannel.adapter["content.completed"], "function");
+    const callback = discordChannel.adapter.createAdapterContext({ state });
+    await callback.discord.post("Hello from Eve");
+
+    assert.equal(edit.mock.callCount(), 1);
+    const [url, options] = edit.mock.calls[0].arguments;
+    assert.equal(url, "https://discord.com/api/v10/webhooks/500/test-interaction/messages/@original");
+    assert.equal(options.method, "PATCH");
+    assert.equal(JSON.parse(options.body).content, "Hello from Eve");
 });
 
 test("team recall searches the current Discord message and tolerates search failures", async () => {

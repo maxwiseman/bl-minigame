@@ -1,5 +1,4 @@
 import { defaultDiscordAuth, defaultDiscordMessageAuth, discordChannel, type DiscordContext, type DiscordGatewayMessage, type DiscordMessageResult, type DiscordUser } from "eve/channels/discord";
-import { defineChannel } from "eve/channels";
 import { httpBasic, localDev, vercelOidc } from "eve/channels/auth";
 import { recentChannelContext, skipAmbientMessage } from "../lib/ambient/filter";
 import { AMBIENT_CONTEXT } from "../lib/ambient/goals";
@@ -82,12 +81,13 @@ const discord = discordChannel({
     },
 });
 
-const accessDiscord: typeof discord = defineChannel({
+// Wrap only the interaction route so Eve keeps Discord's state and reply handlers.
+const accessDiscord: typeof discord = {
     ...discord,
     routes: discord.routes.map(route => route.method === "POST" && route.path === "/eve/v1/discord"
         ? { ...route, handler: (request, ctx) => handleAccessInteraction(request, ctx.waitUntil, () => route.handler(request, ctx)) }
         : route),
-});
+};
 export default accessDiscord;
 
 const DIRECT_MESSAGE_CONTEXT = "This is a DM with a verified member of the configured server. Use that server's shared team and project memories. The speaker's server nickname, roles and stable Discord user ID identify the same person as in server conversations. Useful facts learned here can be remembered for the team; never save secrets or sensitive personal information.";
