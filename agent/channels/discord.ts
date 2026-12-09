@@ -6,6 +6,7 @@ import { ambientChannelIds, AMBIENT_CONTEXT } from "../lib/ambient/goals";
 import { handleAccessInteraction } from "../lib/discord-approval-command";
 import { hasBotAccess } from "../lib/discord-approvals";
 import { directMessageMember, memberContext, takeCooldown } from "../lib/discord-members";
+import { memoryRecallQuery } from "../lib/memory-recall";
 
 async function resolveSpeaker(user: DiscordUser, guildId?: string, member?: Parameters<typeof memberContext>[2], notify?: (message: string) => Promise<unknown>) {
     if (user.isBot) return null;
@@ -49,8 +50,10 @@ const discord = discordChannel({
         const speaker = await resolveSpeaker(interaction.user, interaction.guildId, interaction.member);
         if (!speaker) return null;
         if (!(await takeCooldown(interaction.user.id))) return null;
+        const question = interaction.options.find(option => option.name === "question")?.value;
+        const auth = speakerAuth(defaultDiscordAuth(interaction), speaker);
         return {
-            auth: speakerAuth(defaultDiscordAuth(interaction), speaker),
+            auth: { ...auth, attributes: { ...auth.attributes, memory_recall_query: memoryRecallQuery(typeof question === "string" ? question : "") } },
             ephemeral: speaker.direct && interaction.channelType !== 1,
             context: [
                 ...await memberContext(interaction.user, speaker.guildId, speaker.member),
@@ -104,7 +107,7 @@ export async function onDiscordMessage(ctx: DiscordContext, message: DiscordGate
     }
     const auth = speakerAuth(defaultDiscordMessageAuth(message), speaker);
     return {
-        auth: { ...auth, attributes: { ...auth.attributes, ambient: String(ambient) } },
+        auth: { ...auth, attributes: { ...auth.attributes, ambient: String(ambient), memory_recall_query: memoryRecallQuery(message.content) } },
         conversation: "channel",
         context: [
             ...await memberContext(message.author, speaker.guildId, speaker.member),

@@ -77,6 +77,40 @@ test("verified DMs use server nickname, roles and exactly the server's two memor
     assert.deepEqual(posts, []);
 });
 
+test("team recall searches the current Discord message and tolerates search failures", async () => {
+    const content = `camera timing ${"telemetry ".repeat(1100)}`;
+    const dm = await onDiscordMessage(ctx, { ...message, content });
+    const originalInput = [{ role: "user", content: `Roles and recent Discord history ${"history ".repeat(1100)}\n${content}` }];
+    const recallContext = {
+        session: { id: "session", auth: { current: dm.auth } },
+        turn: { id: "turn", sequence: 1, input: originalInput },
+        messages: [],
+        operationId: "recall",
+        memory: { slot: "team", scope: { key: "server" } },
+        abortSignal: new AbortController().signal,
+    };
+    let searchQuery;
+    globalThis.fetch = async (url, { body }) => {
+        const commands = JSON.parse(body);
+        const result = ([command, , filter]) => {
+            switch (command.toLowerCase()) {
+                case "set": return { result: "OK" };
+                case "get": return { result: null };
+                case "search.count": return { result: 0 };
+                case "search.query":
+                    searchQuery = JSON.parse(filter).text.$smart;
+                    return { error: "A query can have at most 1024 terms" };
+                default: throw new Error(`Unexpected Redis command: ${command}`);
+            }
+        };
+        return Response.json(String(url).endsWith("/pipeline") ? commands.map(result) : result(commands));
+    };
+
+    assert.equal(await team.provider.recall["turn.started"](recallContext), null);
+    assert.equal(searchQuery, `camera timing${" telemetry".repeat(30)}`);
+    assert.equal(recallContext.turn.input[0].content, originalInput[0].content);
+});
+
 test("nonmembers are rejected before any agent history, cooldown or memory access", async () => {
     status = 404;
     assert.equal(await onDiscordMessage(ctx, message), null);
