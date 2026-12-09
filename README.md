@@ -68,28 +68,27 @@ Enable **User Install** with the `applications.commands` scope in the Discord De
 
 To bootstrap an Admin in the bot's Upstash Data Browser, run `HSET bl:discord:<DISCORD_GUILD_ID>:approved-users <DISCORD_USER_ID> admin`. Verify the account ID before granting access. Existing server members can chat without an approval.
 
-### Deploy on Vercel
+### Deploy the game and Eve on Vercel
 
 1. Keep the project root at the repository root and use Node.js 24. The existing Next.js build command stays `npm run build`; `withEve` adds the agent service and its build automatically.
-2. Set the Discord, Redis, leaderboard, and model credentials listed above in the project's production environment. The daemon needs `DISCORD_BOT_TOKEN`; Vercel injects its project OIDC token and production URL for authenticated forwarding. Normally leave `EVE_URL` unset.
-3. Deploy the project to production. `vercel.json` starts **one** `discord-gateway` daemon in `iad1`, built from `daemon/Dockerfile`. Daemons run only in production during the beta; previews don't start a relay.
-4. Set the Discord app's Interactions Endpoint URL to `https://blgame.maxw.app/eve/v1/discord`. The old `/api/webhooks/discord` endpoint has been removed.
-5. Run `npm run discord:commands` after deploying to register the server and private commands. Invite the bot with `bot` and `applications.commands`, plus View Channel, Send Messages, Send Messages in Threads, and Read Message History.
-6. Mention the **bot user**, rather than its Discord role. Check Vercel Logs for the relay connection and Agent Runs for the response.
+2. Set the Discord, Redis, leaderboard, model, and relay credentials listed above in the project's production environment. Normally leave `EVE_URL` unset on Vercel.
+3. Set the Discord app's Interactions Endpoint URL to `https://blgame.maxw.app/eve/v1/discord`.
+4. Run `npm run discord:commands` after deploying to register the server and private commands. Invite the bot with `bot` and `applications.commands`, plus View Channel, Send Messages, Send Messages in Threads, and Read Message History.
+5. Mention the **bot user**. Check ServerOS logs for the relay connection and Vercel Agent Runs for the response.
 
-Mentions work without the privileged Message Content intent. For thread follow-ups without another mention, enable **Message Content Intent** under **Bot** in the Discord Developer Portal, then set `DISCORD_MESSAGE_CONTENT=true` and redeploy. Requesting the intent before enabling it causes Discord to refuse the connection.
+Mentions work without the privileged Message Content intent. For thread follow-ups without another mention, enable **Message Content Intent** under **Bot** in the Discord Developer Portal, then set `DISCORD_MESSAGE_CONTENT=true` in the relay's environment and redeploy it. Requesting the intent before enabling it causes Discord to refuse the connection.
 
-The relay is always on; model calls run for messages, score announcements, and the nightly memory review below. Vercel Daemons and Eve's Gateway support are currently beta/experimental. Messages during a relay restart can be lost; Discord doesn't replay them. Run only one relay per bot to avoid duplicate replies.
+The relay runs continuously. Model calls run for messages, score announcements, and the nightly memory review below. Eve's Gateway support is experimental. Discord events can be missed during a relay restart. Run only one relay per bot to avoid duplicate replies.
 
 ### Relay on ServerOS
 
 The game and Eve deploy on Vercel. Deploy the GitHub repository's `main` branch in ServerOS using `compose.yaml`, with deploy on push enabled. The Gateway relay needs no domain or published port. Configure `/etc/bl-discord-relay/relay.env` on the VM with `DISCORD_BOT_TOKEN`, `DISCORD_RELAY_SECRET`, and `EVE_URL=https://blgame.maxw.app`. Set the same `DISCORD_RELAY_SECRET` in Vercel Production. Set `DISCORD_MESSAGE_CONTENT` or `DISCORD_AMBIENT_CHANNEL_IDS` on the VM if the relay should request Message Content Intent.
 
-When moving an existing deployment, first deploy Eve with the shared secret, then stop the Vercel Gateway daemon before starting the ServerOS relay. The Vercel daemon uses the rotating `VERCEL_OIDC_TOKEN_FILE` on every dispatch and can be restarted for rollback after stopping the ServerOS relay.
+When moving an existing deployment, first deploy Eve with the shared secret, then stop the previous Gateway relay before starting the ServerOS relay. To roll back to a deployment with a Vercel daemon, stop the ServerOS relay before restoring the previous daemon and its scaling settings.
 
 ### Ambient listening
 
-Enable **Message Content Intent** under **Bot** in the Discord Developer Portal. Then set this in the Vercel project's production environment (shared by the agent and daemon), and redeploy:
+Enable **Message Content Intent** under **Bot** in the Discord Developer Portal. Set `DISCORD_MESSAGE_CONTENT=true` in the relay's environment. Set the following in Vercel Production for Eve, then redeploy the relay and Eve:
 
 ```text
 DISCORD_AMBIENT_CHANNEL_IDS=123456789012345678,234567890123456789
